@@ -25,7 +25,7 @@ def upgrade() -> None:
         """
         UPDATE users AS account
         SET tracking_started_on = (
-            SELECT MIN(entry_date)
+            SELECT MIN(date)
             FROM diary_entries
             WHERE diary_entries.user_id = account.id
         )
