@@ -248,14 +248,16 @@ async def list_entries_since(
     user_id: uuid.UUID,
     since: datetime | None,
 ) -> list[DiaryEntry]:
-    cutoff = since or (utcnow() - timedelta(days=31))
+    filters = [DiaryEntry.user_id == user_id]
+    if since is not None:
+        filters.append(DiaryEntry.updated_at >= since)
     statement = (
         select(DiaryEntry)
-        .where(DiaryEntry.user_id == user_id, DiaryEntry.updated_at >= cutoff)
+        .where(*filters)
         .options(*_ENTRY_OPTIONS)
         .execution_options(populate_existing=True)
         .order_by(DiaryEntry.entry_date)
-        .limit(90)
+        .limit(500)
     )
     return list((await session.execute(statement)).scalars().all())
 
@@ -285,7 +287,9 @@ def _normalize_range(
 
 
 def _day_statuses(day: date, row: object | None, started: date | None, today: date) -> tuple[str, str]:
-    if started is not None and day < started:
+    if started is None or day < started:
+        if day > today:
+            return "future", "unknown"
         return "before_start", "unknown"
     if row is None:
         if day > today:

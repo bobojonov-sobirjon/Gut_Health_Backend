@@ -5,7 +5,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import commit_session, utcnow
+from app.core.database import commit_session
 from app.core.exceptions import not_found
 from app.models.onboarding import OnboardingProfile
 from app.models.user import User
@@ -52,8 +52,6 @@ async def save_onboarding(
     user = await session.get(User, user_id)
     if user is not None:
         user.onboarding_completed = True
-        if user.tracking_started_on is None:
-            user.tracking_started_on = utcnow().date()
     await commit_session(session, _USER_CONFLICTS)
     return await _read(session, profile)
 

@@ -332,8 +332,7 @@ async def _upsert_firebase_user(
         if existing is not None:
             if not identity.email_verified:
                 raise unauthorized("Verify this email in Firebase before linking the account")
-            if existing.provider_subject and existing.provider_subject != identity.uid:
-                raise conflict("This email is already linked to another sign-in")
+            # Same confirmed email is the same account, including email-code then Google.
             user = existing
     if user is None:
         if not identity.email:
