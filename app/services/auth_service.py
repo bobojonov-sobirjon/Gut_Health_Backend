@@ -14,13 +14,19 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import commit_session, utcnow
 from app.core.exceptions import AppError, conflict, forbidden, unauthorized
-from app.core.firebase import FirebaseIdentity, provider_from_firebase, verify_firebase_id_token
+from app.core.firebase import (
+    FirebaseIdentity,
+    delete_firebase_user,
+    provider_from_firebase,
+    verify_firebase_id_token,
+    verify_google_id_token,
+)
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -29,8 +35,12 @@ from app.core.security import (
     verify_password,
     verify_password_dummy,
 )
-from app.models.user import AuthProvider, EmailLoginCode, RefreshToken, User
+from app.models.analytics import ProductEvent
+from app.models.user import AuthProvider, EmailLoginCode, RefreshToken, UploadedFile, User
 from app.schemas.auth import RegisterRequest, UserUpdate
+from app.services.apple_auth import exchange_authorization_code, revoke_refresh_token
+from app.services.product_analytics import record_account_created
+from app.services.storage_service import delete_stored
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +72,7 @@ async def register_user(
     )
     session.add(user)
     await session.flush()
+    await record_account_created(session, user.id)
     tokens = await _issue_tokens(session, user)
     await commit_session(session, _EMAIL_CONFLICTS)
     return user, tokens
@@ -169,12 +180,21 @@ async def login_with_firebase(
     id_token: str,
     *,
     expected_provider: AuthProvider | None = None,
+    authorization_code: str | None = None,
 ) -> tuple[User, IssuedTokens]:
-    identity = await asyncio.to_thread(verify_firebase_id_token, id_token)
-    provider = provider_from_firebase(identity.sign_in_provider)
+    if expected_provider is AuthProvider.GOOGLE:
+        identity = await asyncio.to_thread(verify_google_id_token, id_token)
+        provider = AuthProvider.GOOGLE
+    else:
+        identity = await asyncio.to_thread(verify_firebase_id_token, id_token)
+        provider = provider_from_firebase(identity.sign_in_provider)
     if expected_provider is not None and provider is not expected_provider:
         raise unauthorized("This Firebase token does not match the requested provider")
     user = await _upsert_firebase_user(session, identity, provider)
+    if authorization_code and provider is AuthProvider.APPLE:
+        refresh = await asyncio.to_thread(exchange_authorization_code, authorization_code)
+        if refresh:
+            user.apple_refresh_token = refresh
     tokens = await _issue_tokens(session, user)
     await commit_session(session, _EMAIL_CONFLICTS)
     return user, tokens
@@ -195,16 +215,7 @@ async def send_email_login_code(session: AsyncSession, email: str) -> str | None
     settings = get_settings()
     use_test_code = not settings.smtp_enabled
 
-    if not use_test_code:
-        latest = await _latest_code(session, email)
-        if latest is not None and latest.consumed_at is None:
-            cooldown_end = latest.created_at + timedelta(seconds=60)
-            if cooldown_end > utcnow():
-                raise AppError(
-                    429,
-                    "Wait a minute before requesting another code",
-                    "too_many_requests",
-                )
+    await _enforce_send_limit(session, email)
 
     code = _TEST_EMAIL_CODE if use_test_code else f"{secrets.randbelow(1_000_000):06d}"
     session.add(
@@ -260,6 +271,7 @@ async def _issue_email_session(
         user = User(email=email, hashed_password=None, auth_provider=AuthProvider.EMAIL)
         session.add(user)
         await session.flush()
+        await record_account_created(session, user.id)
     elif not user.is_active:
         raise unauthorized("Invalid or expired code")
     tokens = await _issue_tokens(session, user)
@@ -279,13 +291,31 @@ async def update_profile(
 
 
 async def delete_account(session: AsyncSession, user: User) -> None:
-    """Delete the signed-in account and rows that belong to it."""
+    """Delete the account, diary, reports, devices, and tokens. Files go after commit."""
 
     if user.is_admin:
         raise forbidden("Admin accounts cannot be deleted from the mobile app")
+    apple_token = user.apple_refresh_token
+    firebase_uid = user.provider_subject
+    paths = list(
+        (
+            await session.scalars(
+                select(UploadedFile.stored_path).where(UploadedFile.user_id == user.id)
+            )
+        ).all()
+    )
+    await session.execute(delete(ProductEvent).where(ProductEvent.user_id == user.id))
     await session.execute(delete(EmailLoginCode).where(EmailLoginCode.email == user.email))
     await session.delete(user)
     await commit_session(session)
+    for path in paths:
+        try:
+            delete_stored(path)
+        except Exception:
+            logger.warning("Stored file delete failed")
+    await asyncio.to_thread(delete_firebase_user, firebase_uid)
+    if apple_token:
+        await asyncio.to_thread(revoke_refresh_token, apple_token)
 
 
 async def _issue_tokens(session: AsyncSession, user: User) -> IssuedTokens:
@@ -334,6 +364,7 @@ async def _upsert_firebase_user(
                 raise unauthorized("Verify this email in Firebase before linking the account")
             # Same confirmed email is the same account, including email-code then Google.
             user = existing
+    created = False
     if user is None:
         if not identity.email:
             raise AppError(400, "The Firebase account did not include an email", "email_required")
@@ -345,6 +376,7 @@ async def _upsert_firebase_user(
             provider_subject=identity.uid,
         )
         session.add(user)
+        created = True
     else:
         if not user.is_active:
             raise unauthorized("This account is disabled")
@@ -355,6 +387,8 @@ async def _upsert_firebase_user(
         if identity.email and identity.email_verified and user.email != identity.email:
             user.email = identity.email
     await session.flush()
+    if created:
+        await record_account_created(session, user.id)
     return user
 
 
@@ -380,6 +414,73 @@ async def _active_code(session: AsyncSession, email: str) -> EmailLoginCode | No
         .limit(1)
     )
     return (await session.execute(statement)).scalar_one_or_none()
+
+
+async def _enforce_send_limit(session: AsyncSession, email: str) -> None:
+    settings = get_settings()
+    now = utcnow()
+    latest = await _latest_code(session, email)
+    if settings.smtp_enabled and latest is not None and latest.consumed_at is None:
+        cooldown_end = _as_utc(latest.created_at) + timedelta(seconds=60)
+        if cooldown_end > now:
+            raise AppError(
+                429,
+                "Wait a minute before requesting another code",
+                "too_many_requests",
+            )
+    hour_ago = now - timedelta(hours=1)
+    count = await session.scalar(
+        select(func.count())
+        .select_from(EmailLoginCode)
+        .where(
+            EmailLoginCode.email == email,
+            EmailLoginCode.created_at >= hour_ago,
+        )
+    )
+    cap = 8 if settings.smtp_enabled else 30
+    if (count or 0) >= cap:
+        raise AppError(
+            429,
+            "Too many codes for this email. Try again later.",
+            "too_many_requests",
+        )
+
+
+def email_code_matches(email: str, code: str, code_hash: str) -> bool:
+    """Match a stored code. The universal test code is not accepted here."""
+
+    return hmac.compare_digest(code_hash, _hash_login_code(email, code))
+
+
+async def send_account_deletion_code(session: AsyncSession, email: str) -> None:
+    """Send a deletion code only when a non-admin account exists. Response stays generic."""
+
+    user = await _get_user_by_email(session, email)
+    if user is None or user.is_admin or not user.is_active:
+        return
+    returned = await send_email_login_code(session, email)
+    settings = get_settings()
+    if settings.smtp_enabled and returned == _TEST_EMAIL_CODE:
+        raise AppError(503, "We could not send the email. Try again later.", "email_failed")
+
+
+async def delete_account_by_email_code(session: AsyncSession, email: str, code: str) -> None:
+    """Delete only when the emailed code matches. 111111 alone is not enough."""
+
+    row = await _active_code(session, email)
+    if row is None or not email_code_matches(email, code, row.code_hash):
+        if row is not None:
+            row.attempt_count += 1
+            if row.attempt_count >= 5:
+                row.consumed_at = utcnow()
+            await commit_session(session)
+        return
+    row.consumed_at = utcnow()
+    user = await _get_user_by_email(session, email)
+    if user is None or user.is_admin or not user.is_active:
+        await commit_session(session)
+        return
+    await delete_account(session, user)
 
 
 def _hash_login_code(email: str, code: str) -> str:

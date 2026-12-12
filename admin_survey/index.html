@@ -86,6 +86,27 @@
         if (!frame) return;
         frame.style.height = Math.max(480, Number(event.data.height) || 640) + "px";
       });
+      function ensureCatalogLink() {
+        const nav = document.querySelector("nav");
+        if (!nav || nav.querySelector("[data-catalog-link]")) return;
+        const sample = nav.querySelector("a");
+        if (!sample) return;
+        const link = sample.cloneNode(false);
+        link.setAttribute("data-catalog-link", "1");
+        link.setAttribute("href", "/catalog.html");
+        link.textContent = "Каталог";
+        link.className = sample.className;
+        link.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          location.href = "/catalog.html";
+        });
+        nav.appendChild(link);
+      }
+      new MutationObserver(ensureCatalogLink).observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+      });
     </script>
   </head>
   <body>

@@ -15,7 +15,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppError
 
 logger = logging.getLogger(__name__)
-_ALLOWED_FOLDERS = frozenset({"avatars", "logs"})
+_ALLOWED_FOLDERS = frozenset({"avatars", "logs", "catalog"})
 
 
 def to_public_url(stored_path: str | None) -> str | None:

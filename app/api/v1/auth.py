@@ -88,6 +88,7 @@ async def login_apple(payload: FirebaseAuthRequest, session: DbSession) -> AuthR
         session,
         payload.id_token,
         expected_provider=AuthProvider.APPLE,
+        authorization_code=payload.authorization_code,
     )
     return _auth_response(user, tokens)
 

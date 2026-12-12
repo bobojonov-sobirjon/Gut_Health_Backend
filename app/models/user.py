@@ -57,6 +57,7 @@ class User(TimestampMixin, Base):
         nullable=False,
     )
     provider_subject: Mapped[str | None] = mapped_column(String(255))
+    apple_refresh_token: Mapped[str | None] = mapped_column(String(512))
     avatar_url: Mapped[str | None] = mapped_column(String(500))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

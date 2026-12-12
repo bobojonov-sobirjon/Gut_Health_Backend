@@ -70,6 +70,7 @@ class FirebaseAuthRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id_token: str = Field(min_length=20, max_length=8192)
+    authorization_code: str | None = Field(default=None, max_length=2048)
 
 
 class EmailSendCodeRequest(BaseModel):

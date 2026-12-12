@@ -38,6 +38,9 @@ class BowelMovementWrite(BaseModel):
     bristol_type: int = Field(ge=1, le=7, description="Bristol stool scale, 1 (hard) through 7 (liquid).")
     pain_level: int = Field(ge=0, le=10)
     blood_present: bool = False
+    straining: Literal["none", "mild", "strong"] | None = None
+    urgency: bool | None = None
+    mucus: bool | None = None
 
 
 class FoodDrinkWrite(BaseModel):
@@ -143,6 +146,9 @@ class BowelMovementRead(BaseModel):
     bristol_type: int
     pain_level: int
     blood_present: bool
+    straining: Literal["none", "mild", "strong"] | None = None
+    urgency: bool | None = None
+    mucus: bool | None = None
     created_at: datetime
 
 

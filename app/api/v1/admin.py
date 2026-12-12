@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, File, Query, Response, UploadFile, status
 
 from app.api.deps import CurrentAdmin, DbSession
 from app.schemas.admin import (
@@ -25,6 +25,7 @@ from app.schemas.admin import (
     AdminUserPage,
     AdminUserUpdate,
 )
+from app.schemas.catalog import CatalogItemRead, CatalogItemUpdate, CatalogItemWrite
 from app.schemas.device import DeviceUpdate
 from app.schemas.survey import (
     SurveyOptionUpdate,
@@ -34,8 +35,10 @@ from app.schemas.survey import (
     SurveyQuestionWrite,
     UserSurveyRead,
 )
-from app.services import admin_service, survey_service
+from app.models.catalog import CatalogKind
+from app.services import admin_service, catalog_service, survey_service
 from app.services.auth_service import login_admin
+from app.services.storage_service import save_image, to_public_url
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -362,3 +365,54 @@ async def admin_survey_answers(
     q: str | None = Query(default=None),
 ) -> list[UserSurveyRead]:
     return await survey_service.list_user_surveys(session, q)
+
+
+@router.get("/catalog", response_model=list[CatalogItemRead])
+async def admin_catalog(
+    current_admin: CurrentAdmin,
+    session: DbSession,
+    kind: CatalogKind | None = Query(default=None),
+) -> list[CatalogItemRead]:
+    items = await catalog_service.list_items(session, kind=kind)
+    return [CatalogItemRead.model_validate(item) for item in items]
+
+
+@router.post("/catalog", response_model=CatalogItemRead, status_code=status.HTTP_201_CREATED)
+async def admin_create_catalog_item(
+    payload: CatalogItemWrite,
+    current_admin: CurrentAdmin,
+    session: DbSession,
+) -> CatalogItemRead:
+    item = await catalog_service.create_item(session, payload)
+    return CatalogItemRead.model_validate(item)
+
+
+@router.post("/catalog/image")
+async def admin_catalog_image(
+    current_admin: CurrentAdmin,
+    file: UploadFile = File(...),
+) -> dict[str, str]:
+    stored = await save_image(file, folder="catalog", name_prefix="catalog")
+    url = to_public_url(stored)
+    return {"path": stored, "url": url or stored}
+
+
+@router.patch("/catalog/{item_id}", response_model=CatalogItemRead)
+async def admin_update_catalog_item(
+    item_id: UUID,
+    payload: CatalogItemUpdate,
+    current_admin: CurrentAdmin,
+    session: DbSession,
+) -> CatalogItemRead:
+    item = await catalog_service.update_item(session, item_id, payload)
+    return CatalogItemRead.model_validate(item)
+
+
+@router.delete("/catalog/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def admin_delete_catalog_item(
+    item_id: UUID,
+    current_admin: CurrentAdmin,
+    session: DbSession,
+) -> Response:
+    await catalog_service.delete_item(session, item_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

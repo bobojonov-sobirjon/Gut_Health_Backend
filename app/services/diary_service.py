@@ -291,7 +291,7 @@ def _day_statuses(day: date, row: object | None, started: date | None, today: da
         if day > today:
             return "future", "unknown"
         return "before_start", "unknown"
-    if row is None:
+    if row is None or (not row.no_bowel_movement and row.bowel_movement_count == 0):
         if day > today:
             return "future", "unknown"
         if day == today:
@@ -299,9 +299,7 @@ def _day_statuses(day: date, row: object | None, started: date | None, today: da
         return "missed", "unknown"
     if row.no_bowel_movement:
         return "tracked", "none"
-    if row.bowel_movement_count > 0:
-        return "tracked", "logged"
-    return "tracked", "unknown"
+    return "tracked", "logged"
 
 
 async def _note_tracking_start(session: AsyncSession, user_id: uuid.UUID, on_date: date) -> None:
@@ -334,6 +332,9 @@ def _new_bowel(entry_id: uuid.UUID, payload: BowelMovementWrite) -> BowelMovemen
         bristol_type=payload.bristol_type,
         pain_level=payload.pain_level,
         blood_present=payload.blood_present,
+        straining=payload.straining,
+        urgency=payload.urgency,
+        mucus=payload.mucus,
     )
 
 

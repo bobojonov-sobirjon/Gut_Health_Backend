@@ -115,6 +115,9 @@ class BowelMovement(TimestampMixin, Base):
     bristol_type: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     pain_level: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     blood_present: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    straining: Mapped[str | None] = mapped_column(String(16))
+    urgency: Mapped[bool | None] = mapped_column(Boolean)
+    mucus: Mapped[bool | None] = mapped_column(Boolean)
 
     entry: Mapped[DiaryEntry] = relationship(back_populates="bowel_movements", lazy="raise")
 

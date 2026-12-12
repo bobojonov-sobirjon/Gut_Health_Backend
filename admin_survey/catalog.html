@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Каталог — Gut Health</title>
+  <link rel="icon" type="image/png" href="/logo_gut_health.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,680&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/index-CEvjHUZg.css" />
+  <style>
+    html, body { background: transparent; }
+    .editor { width: 100%; }
+    .tabs { display: flex; gap: .4rem; margin: 0 0 1rem; flex-wrap: wrap; }
+    .tabs button.active { background: var(--forest); color: #fff; border-color: transparent; }
+    label.field { display: grid; gap: .35rem; font-size: .82rem; font-weight: 650; color: var(--muted); }
+    input, select { font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: .65rem .75rem; background: #fff; width: 100%; }
+    .stack { display: grid; gap: .8rem; }
+    .split { display: grid; grid-template-columns: 1.4fr .8fr .6fr; gap: .8rem; }
+    .form-card, .item {
+      background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+      box-shadow: var(--shadow); padding: 1rem 1.05rem;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: .75rem; }
+    .art { width: 64px; height: 64px; border-radius: 16px; display: grid; place-items: center; font-size: 32px; background: #fff8ec; overflow: hidden; }
+    .art img { width: 100%; height: 100%; object-fit: cover; }
+    .item { display: grid; gap: .55rem; }
+    .item h3 { margin: 0; font-size: 1rem; }
+    .row-actions { display: flex; gap: .4rem; }
+    .check { display: flex; gap: .45rem; align-items: center; font-weight: 600; color: var(--ink); }
+    @media (max-width: 800px) { .split { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="editor">
+    <section id="login" class="login-card" hidden>
+      <img src="/logo_gut_health.png" alt="Gut Health" width="96" height="96" style="display:block;margin:0 auto 8px" />
+      <p class="eyebrow">Gut Health</p>
+      <h1>Каталог</h1>
+      <p class="lede">Войдите тем же админ-аккаунтом.</p>
+      <form id="login-form">
+        <label class="field">Email <input name="email" type="email" required value="admin@guthealth.app" /></label>
+        <label class="field">Пароль <input name="password" type="password" required /></label>
+        <p id="login-error" class="form-error" hidden></p>
+        <button class="primary" type="submit">Войти</button>
+      </form>
+    </section>
+    <section id="app" hidden></section>
+  </div>
+  <script>
+    const api = "/api/v1/admin";
+    const appView = document.querySelector("#app");
+    const loginView = document.querySelector("#login");
+    const kinds = [
+      ["food", "Еда"],
+      ["drink", "Напитки"],
+      ["factor", "Факторы"],
+    ];
+    let items = [];
+    let kind = "food";
+
+    function token() { return localStorage.getItem("admin_token"); }
+    async function call(path, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (token()) headers.Authorization = "Bearer " + token();
+      if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
+      const response = await fetch(api + path, { ...options, headers });
+      if (response.status === 204) return null;
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data.detail;
+        throw new Error(typeof detail === "string" ? detail : "Запрос не выполнен");
+      }
+      return data;
+    }
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[char]));
+    }
+    function reportHeight() {
+      const height = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+      parent.postMessage({ type: "survey-height", height: height + 8 }, location.origin);
+    }
+    function showLogin(message) {
+      appView.hidden = true;
+      loginView.hidden = false;
+      const error = document.querySelector("#login-error");
+      error.hidden = !message;
+      error.textContent = message || "";
+      reportHeight();
+    }
+    function art(item) {
+      if (item.image_url) return `<div class="art"><img src="${escapeHtml(item.image_url)}" alt="" /></div>`;
+      return `<div class="art">${escapeHtml(item.emoji || "🍽️")}</div>`;
+    }
+    function render() {
+      const visible = items.filter((item) => item.kind === kind);
+      appView.hidden = false;
+      loginView.hidden = true;
+      appView.innerHTML = `
+        <div class="tabs">
+          ${kinds.map(([value, label]) => `<button type="button" class="${value === kind ? "primary active" : "ghost"}" data-kind="${value}">${label}</button>`).join("")}
+        </div>
+        <form id="create" class="form-card stack">
+          <h2 style="margin:0">Добавить</h2>
+          <div class="split">
+            <label class="field">Название <input name="name" required maxlength="120" placeholder="Например, Osh" /></label>
+            <label class="field">Эмодзи <input name="emoji" maxlength="8" placeholder="🍛" /></label>
+            <label class="field">Порядок <input name="sort_order" type="number" min="0" value="10" /></label>
+          </div>
+          <label class="field">Картинка <input name="image" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+          <label class="check"><input name="is_other" type="checkbox" /> Other — человек сам пишет название</label>
+          <button class="primary" type="submit">Сохранить</button>
+        </form>
+        <div class="grid">
+          ${visible.map((item) => `
+            <article class="item" data-id="${item.id}">
+              ${art(item)}
+              <h3>${escapeHtml(item.name)}</h3>
+              <p class="muted">${item.is_other ? "Other" : "Готовый вариант"}${item.is_active ? "" : " · скрыт"}</p>
+              <div class="row-actions">
+                <button type="button" class="ghost" data-hide="${item.id}">${item.is_active ? "Скрыть" : "Показать"}</button>
+                ${item.is_other ? "" : `<button type="button" class="ghost" data-del="${item.id}">Удалить</button>`}
+              </div>
+            </article>
+          `).join("")}
+        </div>
+      `;
+      appView.querySelectorAll("[data-kind]").forEach((button) => {
+        button.addEventListener("click", () => {
+          kind = button.getAttribute("data-kind");
+          render();
+        });
+      });
+      appView.querySelector("#create").addEventListener("submit", createItem);
+      appView.querySelectorAll("[data-hide]").forEach((button) => {
+        button.addEventListener("click", () => toggleItem(button.getAttribute("data-hide")));
+      });
+      appView.querySelectorAll("[data-del]").forEach((button) => {
+        button.addEventListener("click", () => removeItem(button.getAttribute("data-del")));
+      });
+      reportHeight();
+    }
+    async function load() {
+      if (!token()) return showLogin();
+      try {
+        items = await call("/catalog");
+        render();
+      } catch (error) {
+        if (String(error.message).toLowerCase().includes("credential") || String(error.message).includes("401")) {
+          localStorage.removeItem("admin_token");
+          return showLogin("Сессия закончилась");
+        }
+        showLogin(error.message);
+      }
+    }
+    async function createItem(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const data = new FormData(form);
+      try {
+        let imageUrl = null;
+        const file = data.get("image");
+        if (file && file.size) {
+          const upload = new FormData();
+          upload.append("file", file);
+          const stored = await call("/catalog/image", { method: "POST", body: upload });
+          imageUrl = stored.path;
+        }
+        await call("/catalog", {
+          method: "POST",
+          body: JSON.stringify({
+            kind,
+            name: String(data.get("name") || "").trim(),
+            emoji: String(data.get("emoji") || "").trim() || null,
+            image_url: imageUrl,
+            sort_order: Number(data.get("sort_order") || 0),
+            is_active: true,
+            is_other: data.get("is_other") === "on",
+          }),
+        });
+        await load();
+      } catch (error) {
+        alert(error.message);
+      }
+    }
+    async function toggleItem(id) {
+      const item = items.find((row) => row.id === id);
+      if (!item) return;
+      await call("/catalog/" + id, {
+        method: "PATCH",
+        body: JSON.stringify({ is_active: !item.is_active }),
+      });
+      await load();
+    }
+    async function removeItem(id) {
+      if (!confirm("Удалить этот вариант?")) return;
+      await call("/catalog/" + id, { method: "DELETE" });
+      await load();
+    }
+    document.querySelector("#login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      try {
+        const session = await call("/login", {
+          method: "POST",
+          body: JSON.stringify({
+            email: data.get("email"),
+            password: data.get("password"),
+          }),
+        });
+        localStorage.setItem("admin_token", session.access_token);
+        await load();
+      } catch (error) {
+        showLogin(error.message);
+      }
+    });
+    load();
+  </script>
+</body>
+</html>

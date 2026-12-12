@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     smtp_tls: bool = True
     email_code_expire_minutes: int = Field(default=10, ge=1, le=60)
 
+    apple_team_id: str = ""
+    apple_key_id: str = ""
+    apple_client_id: str = "com.nbek.guthealth"
+    apple_private_key: str = ""
+
     admin_email: str = ""
     admin_password: str = ""
     docs_enabled: bool = True
@@ -85,7 +90,7 @@ class Settings(BaseSettings):
             raise ValueError("MEDIA_URL_PREFIX must start with /")
         return value.rstrip("/") or "/media"
 
-    @field_validator("firebase_private_key")
+    @field_validator("firebase_private_key", "apple_private_key")
     @classmethod
     def normalize_private_key(cls, value: str) -> str:
         value = value.strip().strip('"')
@@ -121,6 +126,15 @@ class Settings(BaseSettings):
     @property
     def smtp_enabled(self) -> bool:
         return bool(self.smtp_host and self.smtp_from)
+
+    @property
+    def apple_revoke_enabled(self) -> bool:
+        return bool(
+            self.apple_team_id
+            and self.apple_key_id
+            and self.apple_client_id
+            and self.apple_private_key
+        )
 
     @property
     def media_dir(self) -> Path:
